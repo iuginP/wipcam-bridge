@@ -1,0 +1,202 @@
+{% extends "base.html" %}
+{% block title %}{{ camera.display_name }} · WiPcam Management{% endblock %}
+{% block content %}
+  <nav class="breadcrumb"><a href="/">Cameras</a><span>/</span>{{ camera.display_name }}</nav>
+  <section class="page-heading compact-heading">
+    <div>
+      <p class="eyebrow">Camera</p>
+      <h1>{{ camera.display_name }}</h1>
+      <code>{{ camera.stream_key }}</code>
+    </div>
+    <div class="camera-controls">
+      <span
+        class="state state-{{ feed.state.value if feed else 'starting' }}"
+        data-camera-id="{{ camera.id }}"
+        data-status-field="state"
+      >{{ feed.state.value if feed else 'starting' }}</span>
+      {% if mutations_enabled %}
+        <form method="post" action="/cameras/{{ camera.id }}/enabled">
+          <input type="hidden" name="_csrf_token" value="{{ csrf_token }}">
+          <input type="hidden" name="expected_updated_at" value="{{ camera.updated_at }}">
+          <input type="hidden" name="enabled" value="{{ 'false' if camera.enabled else 'true' }}">
+          <label class="camera-toggle" title="{{ 'Disable' if camera.enabled else 'Enable' }} {{ camera.display_name }}">
+            <input type="checkbox" {{ "checked" if camera.enabled }} data-auto-submit
+              aria-label="{{ 'Disable' if camera.enabled else 'Enable' }} {{ camera.display_name }}">
+            <span aria-hidden="true"></span>
+          </label>
+        </form>
+      {% endif %}
+    </div>
+  </section>
+
+  {% if validation_result %}
+    <section class="result-banner {{ 'result-success' if validation_result.ok else 'result-error' }}">
+      <strong>Connection test {{ "succeeded" if validation_result.ok else "failed" }}</strong>
+      <span>{{ validation_result.detail }}</span>
+    </section>
+  {% endif %}
+
+  {% if mutations_enabled %}
+    <div class="camera-toolbar">
+      <a class="primary-button" href="/cameras/{{ camera.id }}/edit">Edit configuration</a>
+      <form method="post" action="/cameras/{{ camera.id }}/validate">
+        <input type="hidden" name="_csrf_token" value="{{ csrf_token }}">
+        <button class="secondary-button" type="submit">Validate connection</button>
+      </form>
+      {% if camera_controls_enabled and experimental_camera_writes_enabled and camera.enabled %}
+        <form method="post" action="/cameras/{{ camera.id }}/reboot">
+          <input type="hidden" name="_csrf_token" value="{{ csrf_token }}">
+          <input type="hidden" name="expected_updated_at" value="{{ camera.updated_at }}">
+          <input type="hidden" name="confirmation" value="{{ camera.display_name }} / {{ camera.stream_key }}">
+          <button class="secondary-button" type="button"
+            data-confirm-reboot="Reboot {{ camera.display_name }}? Its feed will be temporarily unavailable.">Reboot</button>
+        </form>
+      {% endif %}
+    </div>
+  {% endif %}
+
+  <section class="details-grid">
+    <article class="camera-card compact-card wide-card">
+      <h2>Camera overview</h2>
+      <dl class="facts compact-facts overview-facts">
+        <div><dt>DID</dt><dd><code>{{ camera.did }}</code></dd></div>
+        <div><dt>LAN</dt><dd><code>{{ camera.lan_ip }}</code></dd></div>
+        <div><dt>Quality request</dt><dd>{{ "Request HD (quality 2)" if camera.video_profile == "high" else "Use camera setting (quality 0)" }}</dd></div>
+        <div>
+          <dt>Recording media</dt>
+          <dd data-camera-id="{{ camera.id }}" data-status-field="media">
+            {% if feed and feed.width and feed.height %}{{ feed.width }}×{{ feed.height }} · {{ feed.video_codec or "unknown codec" }}{% if feed.source_fps is not none %} · {{ "%.1f"|format(feed.source_fps) }} fps observed{% endif %}{% else %}Waiting for media{% endif %}
+          </dd>
+        </div>
+        {% if low_stream_enabled and camera.video_profile == "high" %}
+          <div>
+            <dt>Live / detection media</dt>
+            <dd data-camera-id="{{ camera.id }}" data-status-field="low_media">
+              {% if feed and feed.low_width and feed.low_height %}{{ feed.low_width }}×{{ feed.low_height }} · {{ feed.low_video_codec or "unknown codec" }} · {{ low_stream_fps }} fps target{% else %}Waiting for live / detection media{% endif %}
+            </dd>
+          </div>
+        {% endif %}
+        <div>
+          <dt>Source cadence</dt>
+          <dd
+            class="cadence-indicator cadence-measuring"
+            data-camera-id="{{ camera.id }}"
+            data-status-field="cadence"
+          >
+            {% if feed and feed.source_fps is not none %}
+              {{ "%.1f"|format(feed.source_fps) }} fps · measuring
+            {% else %}
+              Measuring…
+            {% endif %}
+          </dd>
+        </div>
+        <div>
+          <dt>Audio</dt>
+          <dd data-camera-id="{{ camera.id }}" data-status-field="audio">
+            {{ "requested" if camera.enable_audio else "disabled" }} ·
+            {{ "published" if camera.publish_audio else "not published" }} ·
+            {{ feed.audio_codec if feed and feed.audio_codec else "not observed" }}
+          </dd>
+        </div>
+        <div class="wide-fact">
+          <dt>Streams</dt>
+          <dd class="stream-url-list">
+            <span class="copy-row">
+              <small>Recording</small>
+              <code class="rtsp-url" data-camera-id="{{ camera.id }}" data-rtsp-path="{{ camera.stream_key }}">Loading…</code>
+              <button class="copy-button" type="button" data-copy-rtsp>Copy</button>
+            </span>
+            {% if low_stream_enabled and camera.video_profile == "high" %}
+              <span class="copy-row">
+                <small>Live / detection</small>
+                <code class="rtsp-url" data-camera-id="{{ camera.id }}" data-rtsp-path="{{ camera.stream_key }}{{ low_stream_suffix }}">Loading…</code>
+                <button class="copy-button" type="button" data-copy-rtsp>Copy</button>
+              </span>
+            {% endif %}
+          </dd>
+        </div>
+        <div class="wide-fact"><dt>Status detail</dt><dd data-camera-id="{{ camera.id }}" data-status-field="detail">{{ feed.detail if feed else "Awaiting supervisor status" }}</dd></div>
+        {% if feed and feed.last_error %}
+          <div class="wide-fact"><dt>Last error</dt><dd data-camera-id="{{ camera.id }}" data-status-field="last_error">{{ feed.last_error }}</dd></div>
+        {% endif %}
+      </dl>
+    </article>
+
+    {% if mutations_enabled %}
+      <details class="camera-card compact-card collapsible-card">
+        <summary>Advanced configuration</summary>
+        <p class="muted">Changing the stable stream key invalidates the old RTSP URL.</p>
+        <form class="inline-form" method="post" action="/cameras/{{ camera.id }}/stream-key">
+          <input type="hidden" name="_csrf_token" value="{{ csrf_token }}">
+          <input type="hidden" name="expected_updated_at" value="{{ camera.updated_at }}">
+          <input name="stream_key" value="{{ camera.stream_key }}" required>
+          <button class="secondary-button" type="submit">Change stream key</button>
+        </form>
+      </details>
+    {% endif %}
+
+    <details class="camera-card compact-card collapsible-card">
+      <summary>Diagnostics</summary>
+      <dl class="facts compact-facts">
+        <div><dt>Publisher</dt><dd data-camera-id="{{ camera.id }}" data-status-field="publisher_ready">{{ "ready" if feed and feed.publisher_ready else "not ready" }}</dd></div>
+        <div><dt>MediaMTX</dt><dd data-camera-id="{{ camera.id }}" data-status-field="mediamtx_ready">{{ "ready" if feed and feed.mediamtx_ready else "not ready" }}</dd></div>
+        {% if low_stream_enabled and camera.video_profile == "high" %}
+          <div><dt>Live publisher</dt><dd data-camera-id="{{ camera.id }}" data-status-field="low_publisher_ready">{{ "ready" if feed and feed.low_publisher_ready else "not ready" }}</dd></div>
+          <div><dt>Live MediaMTX</dt><dd data-camera-id="{{ camera.id }}" data-status-field="low_mediamtx_ready">{{ "ready" if feed and feed.low_mediamtx_ready else "not ready" }}</dd></div>
+        {% endif %}
+        <div><dt>Last transition</dt><dd data-camera-id="{{ camera.id }}" data-status-field="last_transition_at">{{ feed.last_transition_at if feed and feed.last_transition_at else "Never" }}</dd></div>
+        <div><dt>Last frame</dt><dd data-camera-id="{{ camera.id }}" data-status-field="last_frame_at">{{ feed.last_frame_at if feed and feed.last_frame_at else "Never" }}</dd></div>
+        <div><dt>Next retry</dt><dd data-camera-id="{{ camera.id }}" data-status-field="next_retry_at">{{ feed.next_retry_at if feed and feed.next_retry_at else "None" }}</dd></div>
+        <div><dt>Last connected</dt><dd data-camera-id="{{ camera.id }}" data-status-field="last_connected_at">{{ diagnostics.last_connected_at or "Never" }}</dd></div>
+        <div><dt>Last disconnected</dt><dd data-camera-id="{{ camera.id }}" data-status-field="last_disconnected_at">{{ diagnostics.last_disconnected_at or "Never" }}</dd></div>
+        <div><dt>Last validation</dt><dd data-camera-id="{{ camera.id }}" data-status-field="last_validation_at">{{ diagnostics.last_validation_at or "Never" }}</dd></div>
+        <div><dt>Validation result</dt><dd data-camera-id="{{ camera.id }}" data-status-field="last_validation_result">{% if diagnostics.last_validation_ok is none %}Not run{% elif diagnostics.last_validation_ok %}succeeded{% else %}failed · {{ diagnostics.last_validation_error or "unknown error" }}{% endif %}</dd></div>
+      </dl>
+      <dl class="facts compact-facts counter-list" data-camera-id="{{ camera.id }}" data-status-field="counters">
+        {% if feed and feed.counters %}
+          {% for name, value in feed.counters %}<div><dt>{{ name }}</dt><dd>{{ value }}</dd></div>{% endfor %}
+        {% else %}<div><dt>Counters</dt><dd>No worker counters received yet.</dd></div>{% endif %}
+      </dl>
+    </details>
+
+    {% if operations %}
+      <article class="camera-card compact-card">
+        <h2>Recent operations</h2>
+        <div class="operation-list">
+          {% for operation in operations %}
+            <a href="/operations/{{ operation.id }}">
+              <span><strong>{{ operation.operation_type|replace("_", " ")|title }}</strong><small>{{ operation.created_at }}</small></span>
+              <span class="state state-{{ operation.state.value }}">{{ operation.state.value|replace("_", " ") }}</span>
+            </a>
+          {% endfor %}
+        </div>
+      </article>
+    {% endif %}
+
+    {% if camera_file_allowlist %}
+      <article class="camera-card compact-card wide-card">
+        <div class="section-heading">
+          <h2>Camera files</h2>
+          <small class="muted">Telnet · may contain credentials</small>
+        </div>
+        <div class="camera-file-list">
+          {% for file_id, path in camera_file_allowlist.items() %}
+            <form method="post" action="/cameras/{{ camera.id }}/files">
+              <input type="hidden" name="_csrf_token" value="{{ csrf_token }}">
+              <input type="hidden" name="expected_updated_at" value="{{ camera.updated_at }}">
+              <input type="hidden" name="file_id" value="{{ file_id }}">
+              <span class="camera-file-identity">
+                <strong>{{ path.split("/")[-1] }}</strong>
+                <code>{{ path }}</code>
+              </span>
+              <span class="camera-file-actions">
+                <button class="secondary-button" type="submit" name="result_view" value="raw">View</button>
+                <button class="secondary-button" type="submit" name="result_view" value="factory">Compare to factory</button>
+              </span>
+            </form>
+          {% endfor %}
+        </div>
+      </article>
+    {% endif %}
+  </section>
+{% endblock %}

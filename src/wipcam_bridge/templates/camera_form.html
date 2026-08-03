@@ -1,0 +1,289 @@
+{% extends "base.html" %}
+{% block title %}{{ "Edit " ~ camera.display_name if camera else "Add camera" }} · WiPcam Management{% endblock %}
+{% block content %}
+  <nav class="breadcrumb">
+    <a href="/">Cameras</a><span>/</span>{{ "Edit" if camera else "Add camera" }}
+  </nav>
+  <section class="page-heading">
+    <div>
+      <p class="eyebrow">{{ "Configuration" if camera else "Manual or discovered camera" }}</p>
+      <h1>{{ "Edit camera" if camera else "Add camera" }}</h1>
+    </div>
+  </section>
+
+  {% if not camera %}
+    <section class="scan-panel">
+      <div class="card-heading">
+        <div>
+          <p class="eyebrow">Configured LAN interface</p>
+          <h2>Find cameras</h2>
+        </div>
+        <form method="post" action="/scan">
+          <input type="hidden" name="_csrf_token" value="{{ csrf_token }}">
+          <button class="secondary-button" type="submit">
+            {{ "Scanning…" if scan.running else "Scan" }}
+          </button>
+        </form>
+      </div>
+
+      {% if scan.candidates %}
+        <div class="scan-results">
+          {% for candidate in scan.candidates %}
+            <article class="scan-result">
+              <div>
+                <strong>{{ candidate.label or "WiPcam camera" }}</strong>
+                <span class="muted">{{ candidate.lan_ip }}</span>
+                <code>{{ candidate.did }}</code>
+              </div>
+              {% if candidate.existing_camera_id %}
+                <a
+                  class="secondary-button"
+                  href="{{ url_for('camera_details', camera_id=candidate.existing_camera_id) }}"
+                >
+                  Open configured camera
+                </a>
+              {% else %}
+                <a
+                  class="secondary-button"
+                  href="/cameras/new?did={{ candidate.did|urlencode }}&lan_ip={{ candidate.lan_ip|urlencode }}&display_name={{ candidate.label|urlencode }}"
+                >
+                  Add this camera
+                </a>
+              {% endif %}
+            </article>
+          {% endfor %}
+        </div>
+      {% endif %}
+    </section>
+  {% endif %}
+
+  {% if validation_result %}
+    <section class="result-banner {{ 'result-success' if validation_result.ok else 'result-error' }}">
+      <strong>
+        {{ result_label }} {{ "succeeded" if validation_result.ok else "failed" }}
+      </strong>
+      <span>{{ validation_result.detail }}</span>
+    </section>
+  {% endif %}
+
+  <form
+    class="camera-form"
+    method="post"
+    action="{{ '/cameras/' ~ camera.id ~ '/edit' if camera else '/cameras' }}"
+  >
+    <input type="hidden" name="_csrf_token" value="{{ csrf_token }}">
+    {% if camera %}
+      <input type="hidden" name="expected_updated_at" value="{{ camera.updated_at }}">
+    {% endif %}
+
+    <label>
+      <span>Display name</span>
+      <input name="display_name" value="{{ camera.display_name if camera else display_name }}" required>
+    </label>
+    <label>
+      <span>DID</span>
+      <input name="did" value="{{ camera.did if camera else did }}" required>
+    </label>
+    {% if not camera %}
+      <label>
+        <span>Stable stream key</span>
+        <input name="stream_key" value="{{ stream_key }}" pattern="[a-z0-9]+(?:-[a-z0-9]+)*" required>
+      </label>
+    {% endif %}
+    <label>
+      <span>Camera LAN IPv4 address</span>
+      <input name="lan_ip" value="{{ camera.lan_ip if camera else lan_ip }}" required>
+    </label>
+    <label>
+      <span>{{ "Security code" if camera else "Current camera PIN" }}</span>
+      <input
+        name="security_code"
+        type="password"
+        value="{{ camera.security_code if camera else security_code }}"
+        autocomplete="off"
+        required
+      >
+    </label>
+    {% if not camera %}
+      <fieldset class="first-time-pin" data-first-time-pin>
+        <legend>First-time PIN setup</legend>
+        <p class="muted">
+          Cameras using the factory PIN <code>123456</code> require a new PIN.
+          Adding the camera will set it, reconnect with the new PIN to verify it,
+          and only then save the camera.
+        </p>
+        <label>
+          <span>New PIN</span>
+          <input
+            name="new_security_code"
+            type="password"
+            value="{{ new_security_code }}"
+            maxlength="16"
+            autocomplete="new-password"
+          >
+        </label>
+        <label>
+          <span>Confirm new PIN</span>
+          <input
+            name="confirm_security_code"
+            type="password"
+            value="{{ confirm_security_code }}"
+            maxlength="16"
+            autocomplete="new-password"
+          >
+        </label>
+      </fieldset>
+    {% endif %}
+    {% if camera %}
+      <input type="hidden" name="video_profile" value="{{ camera.video_profile }}">
+    {% else %}
+      <label>
+        <span>Video profile</span>
+        <select name="video_profile">
+          <option value="default" {{ "selected" if video_profile == "default" else "" }}>Use camera setting (quality 0)</option>
+          <option value="high" {{ "selected" if video_profile == "high" else "" }}>Request HD (quality 2)</option>
+        </select>
+      </label>
+    {% endif %}
+    <label class="checkbox-row">
+      <input name="enable_audio" type="checkbox" {{ "checked" if (camera.enable_audio if camera else enable_audio) else "" }}>
+      <span>Request camera audio</span>
+    </label>
+    <label class="checkbox-row">
+      <input name="publish_audio" type="checkbox" {{ "checked" if (camera.publish_audio if camera else publish_audio) else "" }}>
+      <span>Publish audio in RTSP</span>
+    </label>
+    {% if camera %}
+      <fieldset class="first-time-pin">
+        <legend>Experimental camera controls</legend>
+        <label class="checkbox-row">
+          <input name="experimental_features_enabled" type="checkbox" {{ "checked" if camera.experimental_features_enabled else "" }}>
+          <span>
+            Enable experimental persistent quality controls
+            (values 2, 4, 5, and 6). These protocol controls do not require
+            Telnet. Telnet inspection and recovery tools are also enabled
+            when the camera provides Telnet.
+          </span>
+        </label>
+      </fieldset>
+    {% endif %}
+    {% if not camera %}
+      <label class="checkbox-row">
+        <input name="enabled" type="checkbox" {{ "checked" if enabled else "" }}>
+        <span>Enable camera</span>
+      </label>
+    {% endif %}
+    <div class="form-actions">
+      {% if not camera %}
+        <button
+          class="secondary-button"
+          type="submit"
+          formaction="/cameras/test"
+          formmethod="post"
+        >
+          Test connection
+        </button>
+      {% endif %}
+      <button class="primary-button" type="submit">
+        {{ "Save configuration" if camera else "Add camera" }}
+      </button>
+    </div>
+  </form>
+
+  {% if camera %}
+    {% if camera_controls_enabled and camera.enabled %}
+      <section class="camera-card compact-card">
+        <p class="eyebrow">Streaming configuration</p>
+        <h2>Profile selection</h2>
+        <p class="muted">
+          Stock modes request a live-view quality; this firmware may ignore
+          the request, so observed media dimensions are authoritative.
+          Persistent encoder modes use the mapped firmware values and verify
+          the camera response before restarting the feed. The config-copy mode
+          uses Telnet to copy MainStream into SubStream and reboots.
+        </p>
+        <form method="post" action="/cameras/{{ camera.id }}/profile-mode">
+          <input type="hidden" name="_csrf_token" value="{{ csrf_token }}">
+          <input type="hidden" name="expected_updated_at" value="{{ camera.updated_at }}">
+          <label>
+            <span>Profile mode</span>
+            <select name="profile_mode">
+              <option value="quality_0" {{ "selected" if camera.video_profile == "default" else "" }}>
+                Use camera setting (quality 0)
+              </option>
+              <option value="quality_2" {{ "selected" if camera.video_profile == "high" else "" }}>
+                Request HD (quality 2)
+              </option>
+              {% if persistent_quality_writes_enabled %}
+                {% for quality in persistent_quality_configs %}
+                  <option value="persistent_quality_{{ quality.value }}">
+                    Persistent {{ quality.value }} — {{ quality.label }};
+                    Sub {{ quality.sub.width }}×{{ quality.sub.height }}
+                    @ {{ quality.sub.fps }} fps / {{ quality.sub.bitrate_kbps }} kbps;
+                    Main {{ quality.main.width }}×{{ quality.main.height }}
+                    @ {{ quality.main.fps }} fps / {{ quality.main.bitrate_kbps }} kbps
+                  </option>
+                {% endfor %}
+              {% endif %}
+              {% if experimental_camera_writes_enabled %}
+                <option value="force_substream_config">
+                  Copy MainStream into SubStream (experimental)
+                </option>
+              {% endif %}
+            </select>
+          </label>
+          {% if experimental_camera_writes_enabled %}
+            <label>
+              <span>Experimental confirmation</span>
+              <input
+                name="confirmation"
+                type="text"
+                autocomplete="off"
+                placeholder="{{ camera.display_name }} / {{ camera.stream_key }}"
+              >
+              <small>
+                Required for persistent modes. Enter
+                <code>{{ camera.display_name }} / {{ camera.stream_key }}</code>
+                exactly.
+              </small>
+            </label>
+            <label class="checkbox-row">
+              <input name="experimental_acknowledgement" type="checkbox">
+              <span>
+                I understand experimental modes write camera flash, interrupt
+                the feed, and may require manual recovery. The config-copy
+                mode also reboots the camera.
+              </span>
+            </label>
+          {% endif %}
+          <button class="secondary-button" type="submit">Apply profile</button>
+        </form>
+      </section>
+    {% endif %}
+
+    <section class="danger-zone">
+      <p class="eyebrow">Danger zone</p>
+      <h2>Remove camera</h2>
+      <p class="muted">
+        This removes the configuration and stops its feed. The physical camera
+        is not modified.
+      </p>
+      <form method="post" action="/cameras/{{ camera.id }}/delete">
+        <input type="hidden" name="_csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="expected_updated_at" value="{{ camera.updated_at }}">
+        <input
+          type="hidden"
+          name="confirmation"
+          value="{{ camera.display_name }} / {{ camera.stream_key }}"
+        >
+        <button
+          class="danger-button"
+          type="button"
+          data-confirm-delete="Remove {{ camera.display_name }} and stop its feed?"
+        >
+          Remove camera
+        </button>
+      </form>
+    </section>
+  {% endif %}
+{% endblock %}

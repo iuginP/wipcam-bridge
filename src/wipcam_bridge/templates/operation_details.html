@@ -1,0 +1,96 @@
+{% extends "base.html" %}
+{% block title %}Operation · {{ camera.display_name }} · WiPcam Management{% endblock %}
+{% block content %}
+  <nav class="breadcrumb">
+    <a href="/">Cameras</a><span>/</span>
+    <a href="/cameras/{{ camera.id }}">{{ camera.display_name }}</a><span>/</span>
+    Operation
+  </nav>
+  <section class="page-heading compact-heading">
+    <div>
+      <p class="eyebrow">Camera operation</p>
+      <h1>{{ operation.operation_type|replace("_", " ")|title }}</h1>
+    </div>
+    <span class="state state-{{ operation.state.value }}">
+      {{ operation.state.value|replace("_", " ") }}
+    </span>
+  </section>
+
+  <section
+    class="details-grid operation-details"
+    {% if operation.state.value in [
+      "queued", "preparing", "reading", "snapshotting", "writing",
+      "rebooting", "waiting_for_camera", "waiting_for_stream"
+    ] %}
+      data-operation-active
+    {% endif %}
+  >
+    {% if operation.operation_type == "inspect_file" and operation.state.value == "succeeded" %}
+      <article class="camera-card compact-card action-card">
+        <h2>Retrieved file</h2>
+        {% if file_result %}
+          <div class="action-list">
+            <a
+              class="{{ 'primary-button' if operation.parameters.get('result_view', 'raw') == 'raw' else 'secondary-button' }}"
+              href="{{ file_result.view_url }}"
+            >View file versions</a>
+            <a
+              class="{{ 'primary-button' if operation.parameters.get('result_view') == 'factory' else 'secondary-button' }}"
+              href="{{ file_result.factory_url }}"
+            >Compare to factory</a>
+            <a class="secondary-button" href="{{ file_result.download_url }}">Download</a>
+          </div>
+        {% else %}
+          <p class="muted">
+            The retained version is unavailable. Retrieve the file again from
+            the camera details page.
+          </p>
+        {% endif %}
+      </article>
+    {% endif %}
+
+    <article class="camera-card compact-card">
+      <h2>Result</h2>
+      <dl class="facts compact-facts">
+        <div><dt>Camera</dt><dd>{{ camera.display_name }}</dd></div>
+        <div><dt>Risk</dt><dd>{{ operation.risk.value|replace("_", " ") }}</dd></div>
+        <div><dt>Detail</dt><dd>{{ operation.detail }}</dd></div>
+        <div><dt>Error</dt><dd>{{ operation.error or "None" }}</dd></div>
+        <div><dt>Started by</dt><dd>{{ operation.initiated_by }}</dd></div>
+        <div><dt>Operation ID</dt><dd><code>{{ operation.id }}</code></dd></div>
+      </dl>
+    </article>
+
+    <article class="camera-card compact-card">
+      <h2>Timeline</h2>
+      <dl class="facts compact-facts">
+        <div><dt>Created</dt><dd>{{ operation.created_at }}</dd></div>
+        <div><dt>Started</dt><dd>{{ operation.started_at or "Not started" }}</dd></div>
+        <div><dt>Updated</dt><dd>{{ operation.updated_at }}</dd></div>
+        <div><dt>Completed</dt><dd>{{ operation.completed_at or "In progress" }}</dd></div>
+      </dl>
+    </article>
+
+    {% if operation.parameters %}
+      <article class="camera-card compact-card">
+        <h2>Request</h2>
+        <dl class="facts compact-facts">
+          {% for name, value in operation.parameters.items() %}
+            <div><dt>{{ name|replace("_", " ") }}</dt><dd>{{ value }}</dd></div>
+          {% endfor %}
+        </dl>
+      </article>
+    {% endif %}
+
+    {% if operation.result %}
+      <article class="camera-card compact-card">
+        <h2>Output</h2>
+        <dl class="facts compact-facts">
+          {% for name, value in operation.result.items() %}
+            <div><dt>{{ name|replace("_", " ") }}</dt><dd>{{ value }}</dd></div>
+          {% endfor %}
+        </dl>
+      </article>
+    {% endif %}
+  </section>
+{% endblock %}

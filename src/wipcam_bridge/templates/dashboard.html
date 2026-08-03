@@ -1,0 +1,126 @@
+{% extends "base.html" %}
+{% block title %}Cameras · WiPcam Management{% endblock %}
+{% block content %}
+  <section class="page-heading">
+    <div>
+      <p class="eyebrow">Fleet overview</p>
+      <h1>Cameras</h1>
+    </div>
+    <div class="heading-actions">
+      {% if mutations_enabled %}
+        <a class="primary-button" href="/cameras/new">Add camera</a>
+      {% endif %}
+      <span class="count">{{ cameras|length }} configured</span>
+    </div>
+  </section>
+
+  {% if cameras %}
+    <section class="camera-list">
+      {% for camera in cameras %}
+        {% set record = camera.record %}
+        {% set feed = camera.status %}
+        <article class="camera-card camera-list-item">
+          {% if camera.offline_warning and camera.offline_warning.warning %}
+            <p class="result-banner error">
+              Offline for {{ camera.offline_warning.age_seconds|round|int }}s;
+              check the camera or LAN connection.
+            </p>
+          {% endif %}
+          <div class="card-heading">
+            <div class="camera-identity">
+              <h2>
+                <a href="{{ url_for('camera_details', camera_id=record.id) }}">
+                  {{ record.display_name }}
+                </a>
+              </h2>
+              <span class="camera-subtitle">
+                <code>{{ record.stream_key }}</code> · {{ record.lan_ip }}
+              </span>
+            </div>
+            <div class="camera-controls">
+              <span
+                class="state state-{{ feed.state.value if feed else 'starting' }}"
+                data-camera-id="{{ record.id }}"
+                data-status-field="state"
+              >
+                {{ feed.state.value if feed else 'starting' }}
+              </span>
+              {% if mutations_enabled %}
+                <form method="post" action="/cameras/{{ record.id }}/enabled">
+                  <input type="hidden" name="_csrf_token" value="{{ csrf_token }}">
+                  <input type="hidden" name="expected_updated_at" value="{{ record.updated_at }}">
+                  <input type="hidden" name="enabled" value="{{ 'false' if record.enabled else 'true' }}">
+                  <input type="hidden" name="return_to" value="/">
+                  <label
+                    class="camera-toggle"
+                    title="{{ 'Disable' if record.enabled else 'Enable' }} {{ record.display_name }}"
+                  >
+                    <input
+                      type="checkbox"
+                      {{ "checked" if record.enabled }}
+                      data-auto-submit
+                      aria-label="{{ 'Disable' if record.enabled else 'Enable' }} {{ record.display_name }}"
+                    >
+                    <span aria-hidden="true"></span>
+                  </label>
+                </form>
+              {% endif %}
+            </div>
+          </div>
+          <dl class="facts camera-summary">
+            <div>
+              <dt>Feed</dt>
+              <dd data-camera-id="{{ record.id }}" data-status-field="media">
+                {% if feed and feed.width and feed.height %}
+                  {{ feed.width }}×{{ feed.height }}
+                {% else %}
+                  Waiting for media
+                {% endif %}
+                {% if feed and feed.video_codec %} · {{ feed.video_codec }}{% endif %}
+              </dd>
+            </div>
+            <div>
+              <dt>Cadence</dt>
+              <dd
+                class="cadence-indicator cadence-measuring"
+                data-camera-id="{{ record.id }}"
+                data-status-field="cadence"
+              >
+                {% if feed and feed.source_fps is not none %}
+                  {{ "%.1f"|format(feed.source_fps) }} fps · measuring
+                {% else %}
+                  Measuring…
+                {% endif %}
+              </dd>
+            </div>
+            <div>
+              <dt>Streams</dt>
+              <dd class="stream-url-list">
+                <span class="copy-row">
+                  <small>Recording</small>
+                  <code class="rtsp-url" data-camera-id="{{ record.id }}" data-rtsp-path="{{ record.stream_key }}">Loading…</code>
+                  <button class="copy-button" type="button" data-copy-rtsp>Copy</button>
+                </span>
+                {% if low_stream_enabled and record.video_profile == "high" %}
+                  <span class="copy-row">
+                    <small>Live / detection</small>
+                    <code class="rtsp-url" data-camera-id="{{ record.id }}" data-rtsp-path="{{ record.stream_key }}{{ low_stream_suffix }}">Loading…</code>
+                    <button class="copy-button" type="button" data-copy-rtsp>Copy</button>
+                  </span>
+                {% endif %}
+              </dd>
+            </div>
+          </dl>
+          <div class="card-actions">
+            <a class="secondary-button" href="{{ url_for('camera_details', camera_id=record.id) }}">Details</a>
+          </div>
+        </article>
+      {% endfor %}
+    </section>
+  {% else %}
+    <section class="empty-state">
+      <h2>No cameras configured</h2>
+      <p>Add a camera manually or scan the configured LAN interface.</p>
+    </section>
+  {% endif %}
+{% endblock %}

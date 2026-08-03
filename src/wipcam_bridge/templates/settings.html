@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}Settings · WiPcam Management{% endblock %}
+{% block content %}
+  <section class="page-heading compact-heading">
+    <div>
+      <p class="eyebrow">Runtime configuration</p>
+      <h1>Settings</h1>
+      <p class="muted">Effective values loaded when the service started.</p>
+    </div>
+  </section>
+
+  <section class="settings-grid">
+    {% for group in setting_groups %}
+      <article class="camera-card compact-card">
+        <h2>{{ group["title"] }}</h2>
+        <dl class="facts compact-facts">
+          {% for item in group["items"] %}
+            <div><dt>{{ item["label"] }}</dt><dd>{{ item["value"] }}</dd></div>
+          {% endfor %}
+        </dl>
+      </article>
+    {% endfor %}
+  </section>
+{% endblock %}
