@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "wipcam-bridge"
+version = "0.1.0"
+description = "Compose-managed local RTSP bridge for WiPcamHD cameras"
+requires-python = ">=3.11"
+dependencies = [
+    "anyio>=4.6,<4.10",
+    "authlib>=1.6,<2",
+    "cryptography>=42,<46",
+    "fastapi>=0.115,<1",
+    "httpx>=0.28,<1",
+    "itsdangerous>=2.2,<3",
+    "jinja2>=3.1,<4",
+    "starlette>=0.46,<0.48",
+    "uvicorn>=0.34,<1",
+]
+
+[project.scripts]
+wipcam-service = "wipcam_bridge.service:main"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+wipcam_bridge = ["templates/*.html", "static/*.css", "static/*.js"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

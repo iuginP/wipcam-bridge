@@ -1,0 +1,67 @@
+services:
+  mediamtx:
+    image: ${MEDIAMTX_IMAGE:-bluenviron/mediamtx:1.18.2}
+    network_mode: host
+    restart: unless-stopped
+    environment:
+      MTX_LOGLEVEL: info
+      MTX_READTIMEOUT: 60s
+      MTX_WRITETIMEOUT: 60s
+      MTX_RTSPADDRESS: :8554
+      MTX_API: "true"
+      MTX_APIADDRESS: 127.0.0.1:9997
+      MTX_AUTHMETHOD: internal
+      # MediaMTX 1.18.2 overlays its three built-in permission slots.
+      # Override every slot so playback, metrics, and pprof stay unauthorized.
+      MTX_AUTHINTERNALUSERS_0_USER: any
+      MTX_AUTHINTERNALUSERS_0_PASS: ""
+      MTX_AUTHINTERNALUSERS_0_IPS: 127.0.0.1,::1
+      MTX_AUTHINTERNALUSERS_0_PERMISSIONS_0_ACTION: publish
+      MTX_AUTHINTERNALUSERS_0_PERMISSIONS_1_ACTION: api
+      MTX_AUTHINTERNALUSERS_0_PERMISSIONS_2_ACTION: api
+      MTX_AUTHINTERNALUSERS_1_USER: ${WIPCAM_RTSP_READ_USERNAME:-any}
+      MTX_AUTHINTERNALUSERS_1_PASS: ${WIPCAM_RTSP_READ_PASSWORD:-}
+      MTX_AUTHINTERNALUSERS_1_IPS: 0.0.0.0/0,::/0
+      MTX_AUTHINTERNALUSERS_1_PERMISSIONS_0_ACTION: read
+      MTX_AUTHINTERNALUSERS_1_PERMISSIONS_1_ACTION: read
+      MTX_AUTHINTERNALUSERS_1_PERMISSIONS_2_ACTION: read
+      MTX_PATHDEFAULTS_SOURCE: publisher
+      MTX_PATHDEFAULTS_OVERRIDEPUBLISHER: "false"
+    healthcheck:
+      test: ["CMD", "/mediamtx", "--version"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+
+  wipcam-service:
+    build:
+      context: .
+    network_mode: host
+    restart: unless-stopped
+    stop_grace_period: 30s
+    pids_limit: 256
+    mem_limit: 1g
+    logging:
+      options:
+        max-size: "10m"
+        max-file: "5"
+    depends_on:
+      mediamtx:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      WIPCAM_DATABASE_PATH: /data/wipcam.sqlite3
+      WIPCAM_MEDIAMTX_API_URL: http://127.0.0.1:9997
+    volumes:
+      - wipcam-data:/data
+    healthcheck:
+      test: ["CMD", "python", "-m", "wipcam_bridge.healthcheck"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  wipcam-data:
