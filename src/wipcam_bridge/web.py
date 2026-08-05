@@ -82,6 +82,7 @@ class OidcClient(Protocol):
 
 _PACKAGE_DIR = Path(__file__).resolve().parent
 _BASIC_CHALLENGE = {"WWW-Authenticate": 'Basic realm="WiPcam Management"'}
+_MEDIA_CHALLENGE = {"WWW-Authenticate": 'Basic realm="WiPcam Media"'}
 
 
 def _status_payload(
@@ -147,7 +148,7 @@ def _camera_payload(
         "audio_observed": bool(
             status_snapshot is not None and status_snapshot.audio_codec
         ),
-        "still_image_url": f"/api/cameras/{camera.id}/still.jpg",
+        "still_image_url": f"/api/cameras/{camera.stream_key}/still.jpg",
         "rtsp_path_segments": [camera.stream_key],
         "low_rtsp_path_segments": (
             [f"{camera.stream_key}{low_stream_suffix}"]
@@ -250,6 +251,41 @@ def create_management_app(
     )
     basic = HTTPBasic(auto_error=False)
 
+    def basic_credentials_match(
+        credentials: HTTPBasicCredentials | None,
+        username: str,
+        password: str,
+    ) -> bool:
+        supplied_username = credentials.username if credentials else ""
+        supplied_password = credentials.password if credentials else ""
+        username_matches = secrets.compare_digest(
+            supplied_username,
+            username,
+        )
+        password_matches = secrets.compare_digest(
+            supplied_password,
+            password,
+        )
+        return username_matches and password_matches
+
+    def administrator_identity(
+        request: Request,
+        credentials: HTTPBasicCredentials | None,
+    ) -> str | None:
+        auth = settings.auth
+        if isinstance(auth, BasicAuthSettings):
+            return (
+                auth.username
+                if basic_credentials_match(
+                    credentials,
+                    auth.username,
+                    auth.password,
+                )
+                else None
+            )
+        subject = request.session.get("oidc_subject")
+        return subject if isinstance(subject, str) and subject else None
+
     @app.exception_handler(ManagementNotFound)
     async def management_not_found(
         _request: Request,
@@ -318,29 +354,15 @@ def create_management_app(
         request: Request,
         credentials: HTTPBasicCredentials | None = Depends(basic),
     ) -> str:
-        auth = settings.auth
-        if isinstance(auth, BasicAuthSettings):
-            supplied_username = credentials.username if credentials else ""
-            supplied_password = credentials.password if credentials else ""
-            username_matches = secrets.compare_digest(
-                supplied_username,
-                auth.username,
-            )
-            password_matches = secrets.compare_digest(
-                supplied_password,
-                auth.password,
-            )
-            authenticated = username_matches and password_matches
-            if authenticated:
-                return auth.username
+        identity = administrator_identity(request, credentials)
+        if identity is not None:
+            return identity
+        if isinstance(settings.auth, BasicAuthSettings):
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="authentication required",
                 headers=_BASIC_CHALLENGE,
             )
-        subject = request.session.get("oidc_subject")
-        if isinstance(subject, str) and subject:
-            return subject
         if request.url.path.startswith("/api/"):
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
@@ -354,6 +376,25 @@ def create_management_app(
             headers={
                 "Location": f"/login?next={quote(next_path, safe='/?=&')}"
             },
+        )
+
+    async def require_media_reader(
+        request: Request,
+        credentials: HTTPBasicCredentials | None = Depends(basic),
+    ) -> str:
+        username = settings.rtsp_read_username
+        password = settings.rtsp_read_password
+        if username is None or password is None:
+            return "anonymous"
+        if basic_credentials_match(credentials, username, password):
+            return username
+        identity = administrator_identity(request, credentials)
+        if identity is not None:
+            return identity
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="media authentication required",
+            headers=_MEDIA_CHALLENGE,
         )
 
     @app.get("/metrics")
@@ -1650,13 +1691,13 @@ def create_management_app(
             ],
         }
 
-    @app.get("/api/cameras/{camera_id}/still.jpg")
+    @app.get("/api/cameras/{stream_key}/still.jpg")
     async def camera_still_image(
-        camera_id: str,
-        _administrator: str = Depends(require_administrator),
+        stream_key: str,
+        _reader: str = Depends(require_media_reader),
     ) -> Response:
         try:
-            camera = registry.get_camera(camera_id)
+            camera = registry.get_camera_by_stream_key(stream_key)
         except KeyError as exc:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,

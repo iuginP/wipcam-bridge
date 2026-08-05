@@ -484,7 +484,7 @@ class ManagementWebTests(unittest.TestCase):
                 )
                 self.assertEqual(
                     payload["cameras"][0]["still_image_url"],
-                    f"/api/cameras/{camera.id}/still.jpg",
+                    "/api/cameras/front-door/still.jpg",
                 )
                 self.assertEqual(
                     payload["cameras"][0]["low_stream_target_fps"],
@@ -511,7 +511,7 @@ class ManagementWebTests(unittest.TestCase):
                     },
                 )
 
-    def test_authenticated_still_image_url_returns_a_fresh_jpeg(self) -> None:
+    def test_still_image_url_accepts_reader_and_admin_credentials(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             database_path = Path(tmp) / "registry.sqlite3"
             with CameraRegistry(
@@ -534,7 +534,11 @@ class ManagementWebTests(unittest.TestCase):
                 )
                 still_images = StaticStillImages(b"\xff\xd8fake-jpeg\xff\xd9")
                 app = create_management_app(
-                    basic_settings(database_path),
+                    basic_settings(
+                        database_path,
+                        WIPCAM_RTSP_READ_USERNAME="viewer",
+                        WIPCAM_RTSP_READ_PASSWORD="fake-viewer-password",
+                    ),
                     registry,
                     StaticSupervisor({}),
                     still_images=still_images,
@@ -546,27 +550,113 @@ class ManagementWebTests(unittest.TestCase):
                         base_url="http://testserver",
                     ) as client:
                         denied = await client.get(
-                            f"/api/cameras/{camera.id}/still.jpg"
+                            "/api/cameras/front-door/still.jpg"
                         )
-                        found = await client.get(
-                            f"/api/cameras/{camera.id}/still.jpg",
+                        reader = await client.get(
+                            "/api/cameras/front-door/still.jpg",
+                            headers=basic_header(
+                                "viewer",
+                                "fake-viewer-password",
+                            ),
+                        )
+                        administrator = await client.get(
+                            "/api/cameras/front-door/still.jpg",
                             headers=basic_header(),
+                        )
+                        wrong_reader = await client.get(
+                            "/api/cameras/front-door/still.jpg",
+                            headers=basic_header("viewer", "wrong"),
                         )
                         missing = await client.get(
                             "/api/cameras/not-a-camera/still.jpg",
-                            headers=basic_header(),
+                            headers=basic_header(
+                                "viewer",
+                                "fake-viewer-password",
+                            ),
                         )
-                    return denied, found, missing
+                        old_id = await client.get(
+                            f"/api/cameras/{camera.id}/still.jpg",
+                            headers=basic_header(
+                                "viewer",
+                                "fake-viewer-password",
+                            ),
+                        )
+                    return (
+                        denied,
+                        reader,
+                        administrator,
+                        wrong_reader,
+                        missing,
+                        old_id,
+                    )
 
-                denied, found, missing = asyncio.run(get_images())
+                (
+                    denied,
+                    reader,
+                    administrator,
+                    wrong_reader,
+                    missing,
+                    old_id,
+                ) = asyncio.run(get_images())
 
                 self.assertEqual(denied.status_code, 401)
-                self.assertEqual(found.status_code, 200)
-                self.assertEqual(found.headers["content-type"], "image/jpeg")
-                self.assertEqual(found.headers["cache-control"], "no-store")
-                self.assertEqual(found.content, b"\xff\xd8fake-jpeg\xff\xd9")
-                self.assertEqual(still_images.stream_keys, ["front-door"])
+                self.assertEqual(
+                    denied.headers["www-authenticate"],
+                    'Basic realm="WiPcam Media"',
+                )
+                self.assertEqual(reader.status_code, 200)
+                self.assertEqual(administrator.status_code, 200)
+                self.assertEqual(wrong_reader.status_code, 401)
+                self.assertEqual(reader.headers["content-type"], "image/jpeg")
+                self.assertEqual(reader.headers["cache-control"], "no-store")
+                self.assertEqual(reader.content, b"\xff\xd8fake-jpeg\xff\xd9")
+                self.assertEqual(
+                    still_images.stream_keys,
+                    ["front-door", "front-door"],
+                )
                 self.assertEqual(missing.status_code, 404)
+                self.assertEqual(old_id.status_code, 404)
+
+    def test_still_image_url_is_public_when_rtsp_reading_is_public(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            database_path = Path(tmp) / "registry.sqlite3"
+            with CameraRegistry(
+                database_path,
+                worker_ports=range(13000, 13004),
+            ) as registry:
+                registry.create_camera(
+                    CameraCreate(
+                        did="TEST-000001-CAMERA",
+                        display_name="Front door",
+                        stream_key="front-door",
+                        lan_ip="192.0.2.10",
+                        security_code="fake-test-code",
+                        enabled=True,
+                        video_profile="default",
+                        enable_audio=False,
+                        publish_audio=False,
+                    ),
+                    validation_ok=True,
+                )
+                app = create_management_app(
+                    basic_settings(database_path),
+                    registry,
+                    StaticSupervisor({}),
+                    still_images=StaticStillImages(),
+                )
+
+                async def get_image():
+                    async with AsyncClient(
+                        transport=ASGITransport(app=app),
+                        base_url="http://testserver",
+                    ) as client:
+                        return await client.get(
+                            "/api/cameras/front-door/still.jpg"
+                        )
+
+                response = asyncio.run(get_image())
+
+                self.assertEqual(response.status_code, 200)
 
     def test_still_image_url_reports_an_unavailable_stream(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -602,7 +692,7 @@ class ManagementWebTests(unittest.TestCase):
                         base_url="http://testserver",
                     ) as client:
                         return await client.get(
-                            f"/api/cameras/{camera.id}/still.jpg",
+                            "/api/cameras/front-door/still.jpg",
                             headers=basic_header(),
                         )
 

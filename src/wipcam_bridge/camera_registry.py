@@ -600,6 +600,15 @@ class CameraRegistry:
             raise KeyError(camera_id)
         return self._camera_from_row(row)
 
+    def get_camera_by_stream_key(self, stream_key: str) -> CameraRecord:
+        row = self.connection.execute(
+            "SELECT * FROM cameras WHERE stream_key = ?",
+            (stream_key,),
+        ).fetchone()
+        if row is None:
+            raise KeyError(stream_key)
+        return self._camera_from_row(row)
+
     def list_cameras(self) -> list[CameraRecord]:
         return [
             self._camera_from_row(row)

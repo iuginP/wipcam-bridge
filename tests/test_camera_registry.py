@@ -49,6 +49,12 @@ class CameraRegistryTests(unittest.TestCase):
 
                 self.assertTrue(created.enabled)
                 self.assertEqual(created.worker_port, 13000)
+                self.assertEqual(
+                    registry.get_camera_by_stream_key("front-door"),
+                    created,
+                )
+                with self.assertRaises(KeyError):
+                    registry.get_camera_by_stream_key("missing-camera")
 
             with CameraRegistry(database_path, worker_ports=range(13000, 13004)) as registry:
                 self.assertEqual(registry.get_camera(created.id), created)

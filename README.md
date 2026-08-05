@@ -35,7 +35,8 @@ rtsp://<service-host>:8554/<stream-key>-sub   # High Quality only; 640×360 live
 The authenticated status API also provides a per-camera `still_image_url`.
 Fetching it captures a JPEG on demand from the recording/source-quality
 stream. Concurrent requests share one capture, and the result is briefly
-cached; the same management authentication protecting the API is required.
+cached. The still-image endpoint uses the same optional reader credentials as
+RTSP; administrators can also access it from the management interface.
 
 Both paths come from one camera session. The recording path copies camera H.264
 unchanged. When the camera uses **Request HD (quality 2)**, the low path is
