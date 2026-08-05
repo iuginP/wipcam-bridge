@@ -40,8 +40,16 @@ class FfmpegStillImagesTests(unittest.TestCase):
             command,
         )
         self.assertEqual(
-            command[-6:],
-            ["-frames:v", "1", "-f", "image2pipe", "-c:v", "mjpeg"],
+            command[-7:],
+            [
+                "-frames:v",
+                "1",
+                "-f",
+                "image2pipe",
+                "-c:v",
+                "mjpeg",
+                "pipe:1",
+            ],
         )
         self.assertNotIn("-rw_timeout", command)
         self.assertEqual(kwargs["capture_output"], True)

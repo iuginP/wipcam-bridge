@@ -114,6 +114,7 @@ class FfmpegStillImages:
             "image2pipe",
             "-c:v",
             "mjpeg",
+            "pipe:1",
         ]
         try:
             completed = await asyncio.to_thread(
