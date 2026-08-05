@@ -13,6 +13,10 @@ function formatRtspUrl(config, pathSegments) {
   return `${config.scheme}://${credentials}${hostname}:${config.port}/${path}`;
 }
 
+function formatHttpUrl(path) {
+  return new URL(path, window.location.origin).href;
+}
+
 function updateFirstTimePinRequirements() {
   const section = document.querySelector("[data-first-time-pin]");
   const currentPin = document.querySelector(
@@ -219,6 +223,11 @@ async function refreshStatus() {
         [element.dataset.rtspPath],
       );
     }
+    for (const element of document.querySelectorAll(
+      `.still-image-url[data-camera-id="${CSS.escape(camera.id)}"]`,
+    )) {
+      element.textContent = formatHttpUrl(camera.still_image_url);
+    }
   }
 }
 
@@ -245,11 +254,13 @@ document.addEventListener("click", async (event) => {
     return;
   }
 
-  const button = event.target.closest("[data-copy-rtsp]");
+  const button = event.target.closest("[data-copy-rtsp], [data-copy-still]");
   if (!button) {
     return;
   }
-  const value = button.parentElement.querySelector(".rtsp-url")?.textContent;
+  const value = button.parentElement.querySelector(
+    ".rtsp-url, .still-image-url",
+  )?.textContent;
   if (!value) {
     return;
   }

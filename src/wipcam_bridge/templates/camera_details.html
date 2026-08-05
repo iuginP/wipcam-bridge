@@ -113,6 +113,11 @@
                 <button class="copy-button" type="button" data-copy-rtsp>Copy</button>
               </span>
             {% endif %}
+            <span class="copy-row">
+              <small>Still image</small>
+              <code class="still-image-url" data-camera-id="{{ camera.id }}">Loading…</code>
+              <button class="copy-button" type="button" data-copy-still>Copy</button>
+            </span>
           </dd>
         </div>
         <div class="wide-fact"><dt>Status detail</dt><dd data-camera-id="{{ camera.id }}" data-status-field="detail">{{ feed.detail if feed else "Awaiting supervisor status" }}</dd></div>

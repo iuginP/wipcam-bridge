@@ -32,6 +32,10 @@ rtsp://<service-host>:8554/<stream-key>       # recording/source quality
 rtsp://<service-host>:8554/<stream-key>-sub   # High Quality only; 640×360 live/detection
 ```
 
+The authenticated status API also provides a per-camera `still_image_url`.
+Fetching it captures a fresh JPEG from the recording/source-quality stream;
+the same management authentication protecting the API is required.
+
 Both paths come from one camera session. The recording path copies camera H.264
 unchanged. When the camera uses **Request HD (quality 2)**, the low path is
 independently scaled and encoded; switching back to the camera setting removes
@@ -47,7 +51,7 @@ The web interface supports:
 - transient LAN scanning, manual camera entry, and connection testing before
   an unconditional save;
 - compact feed state, enable/disable controls, connection diagnostics, and
-  copyable RTSP URLs;
+  copyable RTSP and fresh JPEG still-image URLs;
 - rolling source-cadence health with observed FPS, worst recent frame gap, and
   clear smooth/uneven/unstable/stalled states;
 - editing, validation, reboot, stable stream-key changes, and deletion from

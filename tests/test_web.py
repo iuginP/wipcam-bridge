@@ -12,6 +12,7 @@ from starlette.responses import RedirectResponse
 from wipcam_bridge.camera_registry import CameraCreate, CameraRegistry
 from wipcam_bridge.observability import ReadinessReport
 from wipcam_bridge.settings import DeploymentSettings
+from wipcam_bridge.still_images import StillImageError
 from wipcam_bridge.supervisor import CameraPublicState, CameraStatusSnapshot
 from wipcam_bridge.web import create_management_app
 
@@ -95,6 +96,22 @@ class StaticObservability:
     def offline_warnings(self, threshold_seconds: float):
         del threshold_seconds
         return {}
+
+
+class StaticStillImages:
+    def __init__(self, image: bytes = b"fake-jpeg") -> None:
+        self.image = image
+        self.stream_keys: list[str] = []
+
+    async def capture(self, stream_key: str) -> bytes:
+        self.stream_keys.append(stream_key)
+        return self.image
+
+
+class FailingStillImages:
+    async def capture(self, stream_key: str) -> bytes:
+        del stream_key
+        raise StillImageError("still image capture failed")
 
 
 class FakeOidcClient:
@@ -466,6 +483,10 @@ class ManagementWebTests(unittest.TestCase):
                     ["front-door-sub"],
                 )
                 self.assertEqual(
+                    payload["cameras"][0]["still_image_url"],
+                    f"/api/cameras/{camera.id}/still.jpg",
+                )
+                self.assertEqual(
                     payload["cameras"][0]["low_stream_target_fps"],
                     10,
                 )
@@ -488,6 +509,109 @@ class ManagementWebTests(unittest.TestCase):
                         "max_gap_ms": 145.0,
                         "frame_age_ms": 42.0,
                     },
+                )
+
+    def test_authenticated_still_image_url_returns_a_fresh_jpeg(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            database_path = Path(tmp) / "registry.sqlite3"
+            with CameraRegistry(
+                database_path,
+                worker_ports=range(13000, 13004),
+            ) as registry:
+                camera = registry.create_camera(
+                    CameraCreate(
+                        did="TEST-000001-CAMERA",
+                        display_name="Front door",
+                        stream_key="front-door",
+                        lan_ip="192.0.2.10",
+                        security_code="fake-test-code",
+                        enabled=True,
+                        video_profile="high",
+                        enable_audio=False,
+                        publish_audio=False,
+                    ),
+                    validation_ok=True,
+                )
+                still_images = StaticStillImages(b"\xff\xd8fake-jpeg\xff\xd9")
+                app = create_management_app(
+                    basic_settings(database_path),
+                    registry,
+                    StaticSupervisor({}),
+                    still_images=still_images,
+                )
+
+                async def get_images():
+                    async with AsyncClient(
+                        transport=ASGITransport(app=app),
+                        base_url="http://testserver",
+                    ) as client:
+                        denied = await client.get(
+                            f"/api/cameras/{camera.id}/still.jpg"
+                        )
+                        found = await client.get(
+                            f"/api/cameras/{camera.id}/still.jpg",
+                            headers=basic_header(),
+                        )
+                        missing = await client.get(
+                            "/api/cameras/not-a-camera/still.jpg",
+                            headers=basic_header(),
+                        )
+                    return denied, found, missing
+
+                denied, found, missing = asyncio.run(get_images())
+
+                self.assertEqual(denied.status_code, 401)
+                self.assertEqual(found.status_code, 200)
+                self.assertEqual(found.headers["content-type"], "image/jpeg")
+                self.assertEqual(found.headers["cache-control"], "no-store")
+                self.assertEqual(found.content, b"\xff\xd8fake-jpeg\xff\xd9")
+                self.assertEqual(still_images.stream_keys, ["front-door"])
+                self.assertEqual(missing.status_code, 404)
+
+    def test_still_image_url_reports_an_unavailable_stream(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            database_path = Path(tmp) / "registry.sqlite3"
+            with CameraRegistry(
+                database_path,
+                worker_ports=range(13000, 13004),
+            ) as registry:
+                camera = registry.create_camera(
+                    CameraCreate(
+                        did="TEST-000001-CAMERA",
+                        display_name="Front door",
+                        stream_key="front-door",
+                        lan_ip="192.0.2.10",
+                        security_code="fake-test-code",
+                        enabled=True,
+                        video_profile="default",
+                        enable_audio=False,
+                        publish_audio=False,
+                    ),
+                    validation_ok=True,
+                )
+                app = create_management_app(
+                    basic_settings(database_path),
+                    registry,
+                    StaticSupervisor({}),
+                    still_images=FailingStillImages(),
+                )
+
+                async def get_image():
+                    async with AsyncClient(
+                        transport=ASGITransport(app=app),
+                        base_url="http://testserver",
+                    ) as client:
+                        return await client.get(
+                            f"/api/cameras/{camera.id}/still.jpg",
+                            headers=basic_header(),
+                        )
+
+                response = asyncio.run(get_image())
+
+                self.assertEqual(response.status_code, 503)
+                self.assertEqual(
+                    response.json()["detail"],
+                    "still image capture failed",
                 )
 
     def test_authenticated_status_api_exposes_every_public_feed_state(
@@ -629,6 +753,8 @@ class ManagementWebTests(unittest.TestCase):
                 self.assertIn(
                     'data-rtsp-path="front-door-sub"', detail.text
                 )
+                self.assertIn('class="still-image-url"', detail.text)
+                self.assertIn("data-copy-still", detail.text)
                 self.assertIn('data-status-field="state"', detail.text)
                 self.assertIn('data-status-field="last_frame_at"', detail.text)
                 self.assertIn('data-status-field="counters"', detail.text)
@@ -704,6 +830,8 @@ class ManagementWebTests(unittest.TestCase):
                 self.assertIn('data-status-field="state"', allowed.text)
                 self.assertIn('data-status-field="media"', allowed.text)
                 self.assertIn("data-copy-rtsp", allowed.text)
+                self.assertIn('class="still-image-url"', allowed.text)
+                self.assertIn("data-copy-still", allowed.text)
                 self.assertNotIn(
                     'data-status-field="detail"', allowed.text
                 )

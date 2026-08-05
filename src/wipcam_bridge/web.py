@@ -46,6 +46,7 @@ from .camera_snapshots import (
     CameraSnapshots,
 )
 from .settings import BasicAuthSettings, DeploymentSettings, OidcAuthSettings
+from .still_images import FfmpegStillImages, StillImageError, StillImageSource
 from .observability import ProductionObservability
 from .supervisor import CameraStatusSnapshot
 from .video_quality import MAPPED_PERSISTENT_QUALITIES
@@ -141,6 +142,7 @@ def _camera_payload(
         "audio_observed": bool(
             status_snapshot is not None and status_snapshot.audio_codec
         ),
+        "still_image_url": f"/api/cameras/{camera.id}/still.jpg",
         "rtsp_path_segments": [camera.stream_key],
         "low_rtsp_path_segments": (
             [f"{camera.stream_key}{low_stream_suffix}"]
@@ -166,11 +168,18 @@ def create_management_app(
     camera_files: CameraFiles | None = None,
     camera_controls: CameraControls | None = None,
     camera_snapshots: CameraSnapshots | None = None,
+    still_images: StillImageSource | None = None,
     observability: ProductionObservability | None = None,
     supervisor_poll_interval: float = 0.25,
 ) -> FastAPI:
     if supervisor_poll_interval <= 0:
         raise ValueError("supervisor poll interval must be positive")
+    if still_images is None:
+        still_images = FfmpegStillImages(
+            rtsp_port=settings.rtsp_port,
+            username=settings.rtsp_read_username,
+            password=settings.rtsp_read_password,
+        )
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -1626,5 +1635,30 @@ def create_management_app(
                 for camera in registry.list_cameras()
             ],
         }
+
+    @app.get("/api/cameras/{camera_id}/still.jpg")
+    async def camera_still_image(
+        camera_id: str,
+        _administrator: str = Depends(require_administrator),
+    ) -> Response:
+        try:
+            camera = registry.get_camera(camera_id)
+        except KeyError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="camera not found",
+            ) from exc
+        try:
+            content = await still_images.capture(camera.stream_key)
+        except StillImageError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=str(exc),
+            ) from exc
+        return Response(
+            content=content,
+            media_type="image/jpeg",
+            headers={"Cache-Control": "no-store"},
+        )
 
     return app
