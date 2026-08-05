@@ -40,6 +40,7 @@ class DeploymentSettings:
     rendezvous_port: int
     discovery_port: int
     rtsp_port: int
+    still_image_cache_seconds: float
     low_stream_enabled: bool
     low_stream: LowStreamConfig
     mediamtx_api_url: str
@@ -269,6 +270,10 @@ class DeploymentSettings:
             rendezvous_port=integer("WIPCAM_RENDEZVOUS_PORT", 32100),
             discovery_port=integer("WIPCAM_DISCOVERY_PORT", 7200),
             rtsp_port=integer("WIPCAM_RTSP_PORT", 8554),
+            still_image_cache_seconds=positive_floating(
+                "WIPCAM_STILL_IMAGE_CACHE_SECONDS",
+                5.0,
+            ),
             low_stream_enabled=boolean(
                 "WIPCAM_LOW_STREAM_ENABLED", True
             ),

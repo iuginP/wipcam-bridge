@@ -46,7 +46,12 @@ from .camera_snapshots import (
     CameraSnapshots,
 )
 from .settings import BasicAuthSettings, DeploymentSettings, OidcAuthSettings
-from .still_images import FfmpegStillImages, StillImageError, StillImageSource
+from .still_images import (
+    CachedStillImages,
+    FfmpegStillImages,
+    StillImageError,
+    StillImageSource,
+)
 from .observability import ProductionObservability
 from .supervisor import CameraStatusSnapshot
 from .video_quality import MAPPED_PERSISTENT_QUALITIES
@@ -175,10 +180,13 @@ def create_management_app(
     if supervisor_poll_interval <= 0:
         raise ValueError("supervisor poll interval must be positive")
     if still_images is None:
-        still_images = FfmpegStillImages(
-            rtsp_port=settings.rtsp_port,
-            username=settings.rtsp_read_username,
-            password=settings.rtsp_read_password,
+        still_images = CachedStillImages(
+            FfmpegStillImages(
+                rtsp_port=settings.rtsp_port,
+                username=settings.rtsp_read_username,
+                password=settings.rtsp_read_password,
+            ),
+            max_age_seconds=settings.still_image_cache_seconds,
         )
 
     @asynccontextmanager
@@ -561,6 +569,12 @@ def create_management_app(
                     },
                     {"label": "LAN bind IP", "value": settings.lan_bind_ip},
                     {"label": "RTSP port", "value": settings.rtsp_port},
+                    {
+                        "label": "Still image cache",
+                        "value": (
+                            f"{settings.still_image_cache_seconds:g} seconds"
+                        ),
+                    },
                     {
                         "label": "Discovery port",
                         "value": settings.discovery_port,

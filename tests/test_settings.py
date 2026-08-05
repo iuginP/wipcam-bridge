@@ -29,6 +29,7 @@ class DeploymentSettingsTests(unittest.TestCase):
                 "WIPCAM_WORKER_PORT_RANGE": "14000-14003",
                 "WIPCAM_RTSP_READ_USERNAME": "viewer",
                 "WIPCAM_RTSP_READ_PASSWORD": "fake-viewer-password",
+                "WIPCAM_STILL_IMAGE_CACHE_SECONDS": "3.5",
                 "WIPCAM_GATEWAY_TELNET_USER": "camera-root",
                 "WIPCAM_GATEWAY_TELNET_PASSWORD": "fake-telnet-password",
                 "WIPCAM_CAMERA_FILE_MAX_BYTES": "8192",
@@ -48,6 +49,7 @@ class DeploymentSettingsTests(unittest.TestCase):
         )
         self.assertEqual(settings.worker_ports, (14000, 14001, 14002, 14003))
         self.assertEqual(settings.rtsp_read_username, "viewer")
+        self.assertEqual(settings.still_image_cache_seconds, 3.5)
         self.assertEqual(settings.telnet_username, "camera-root")
         self.assertEqual(settings.telnet_password, "fake-telnet-password")
         self.assertEqual(settings.camera_file_max_bytes, 8192)
@@ -58,6 +60,28 @@ class DeploymentSettingsTests(unittest.TestCase):
         self.assertEqual(settings.camera_operation_timeout, 180)
         self.assertEqual(settings.log_level, "DEBUG")
         self.assertTrue(settings.experimental_camera_writes_enabled)
+
+    def test_still_image_cache_defaults_to_five_seconds_and_is_positive(
+        self,
+    ) -> None:
+        base = {
+            "WIPCAM_LAN_BIND_IP": "192.0.2.2",
+            "WIPCAM_AUTH_MODE": "basic",
+            "WIPCAM_BASIC_USERNAME": "admin",
+            "WIPCAM_BASIC_PASSWORD": "fake-admin-password",
+        }
+
+        self.assertEqual(
+            DeploymentSettings.from_env(base).still_image_cache_seconds,
+            5.0,
+        )
+        with self.assertRaisesRegex(
+            SettingsError,
+            "WIPCAM_STILL_IMAGE_CACHE_SECONDS",
+        ):
+            DeploymentSettings.from_env(
+                {**base, "WIPCAM_STILL_IMAGE_CACHE_SECONDS": "0"}
+            )
 
     def test_log_level_and_operation_timeout_are_strictly_loaded(
         self,

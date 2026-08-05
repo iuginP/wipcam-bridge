@@ -33,8 +33,9 @@ rtsp://<service-host>:8554/<stream-key>-sub   # High Quality only; 640×360 live
 ```
 
 The authenticated status API also provides a per-camera `still_image_url`.
-Fetching it captures a fresh JPEG from the recording/source-quality stream;
-the same management authentication protecting the API is required.
+Fetching it captures a JPEG on demand from the recording/source-quality
+stream. Concurrent requests share one capture, and the result is briefly
+cached; the same management authentication protecting the API is required.
 
 Both paths come from one camera session. The recording path copies camera H.264
 unchanged. When the camera uses **Request HD (quality 2)**, the low path is
@@ -99,6 +100,7 @@ and line endings required by the tested firmware.
 - `WIPCAM_LAN_BIND_IP`: host interface used for camera traffic and scanning.
 - `WIPCAM_AUTH_MODE`: `basic` or `oidc`, with the matching credentials.
 - `WIPCAM_RTSP_PORT` and optional RTSP reader credentials.
+- `WIPCAM_STILL_IMAGE_CACHE_SECONDS`: freshness window for on-demand JPEGs.
 - `WIPCAM_LOW_STREAM_*`: enable, suffix, output dimensions, FPS, bitrate, and
   bounded encoder preset for the High Quality live/detection path.
 - `WIPCAM_LOG_LEVEL`: `DEBUG`, `INFO`, `WARNING`, `ERROR`, or `CRITICAL`.

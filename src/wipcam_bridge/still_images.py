@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import subprocess
+import time
 from collections.abc import Callable
 from typing import Protocol
 from urllib.parse import quote
@@ -13,6 +14,52 @@ class StillImageError(RuntimeError):
 
 class StillImageSource(Protocol):
     async def capture(self, stream_key: str) -> bytes: ...
+
+
+class CachedStillImages:
+    """Coalesce captures and briefly reuse a recently generated image."""
+
+    def __init__(
+        self,
+        source: StillImageSource,
+        *,
+        max_age_seconds: float,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        if max_age_seconds <= 0:
+            raise ValueError("still image cache age must be positive")
+        self.source = source
+        self.max_age_seconds = max_age_seconds
+        self.clock = clock
+        self._entries: dict[str, tuple[float, bytes]] = {}
+        self._in_flight: dict[str, asyncio.Task[bytes]] = {}
+
+    def _fresh(self, stream_key: str) -> bytes | None:
+        entry = self._entries.get(stream_key)
+        if entry is None:
+            return None
+        captured_at, content = entry
+        if self.clock() - captured_at >= self.max_age_seconds:
+            return None
+        return content
+
+    async def capture(self, stream_key: str) -> bytes:
+        if (content := self._fresh(stream_key)) is not None:
+            return content
+        task = self._in_flight.get(stream_key)
+        if task is None:
+            task = asyncio.create_task(self._capture(stream_key))
+            self._in_flight[stream_key] = task
+        try:
+            return await asyncio.shield(task)
+        finally:
+            if task.done() and self._in_flight.get(stream_key) is task:
+                del self._in_flight[stream_key]
+
+    async def _capture(self, stream_key: str) -> bytes:
+        content = await self.source.capture(stream_key)
+        self._entries[stream_key] = (self.clock(), content)
+        return content
 
 
 class FfmpegStillImages:
@@ -57,8 +104,6 @@ class FfmpegStillImages:
             "error",
             "-rtsp_transport",
             "tcp",
-            "-rw_timeout",
-            str(int(self.timeout * 1_000_000)),
             "-i",
             source_url,
             "-map",
