@@ -7,7 +7,7 @@ services:
       MTX_LOGLEVEL: info
       MTX_READTIMEOUT: 60s
       MTX_WRITETIMEOUT: 60s
-      MTX_RTSPADDRESS: :8554
+      MTX_RTSPADDRESS: ":${WIPCAM_RTSP_PORT:-8554}"
       MTX_API: "true"
       MTX_APIADDRESS: 127.0.0.1:9997
       MTX_AUTHMETHOD: internal
