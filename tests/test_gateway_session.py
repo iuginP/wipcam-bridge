@@ -978,3 +978,107 @@ class GatewaySessionTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SessionStartTests(unittest.TestCase):
+    """Cameras that wait for the client before issuing the auth challenge."""
+
+    # Captured from the official app talking to a Visortech NX4362 (DID prefix COPG):
+    # the first DRW packet the app sends after READY.
+    OFFICIAL_APP_SESSION_START = bytes.fromhex(
+        "f1d00018" "d1000000" "10000006" "00000000000000000000000000000000"
+    )
+
+    def _session(self):
+        session = GatewaySession(make_runtime(did="TEST-000001-CAM01"))
+        sent: list[tuple[bytes, tuple[str, int]]] = []
+        session.send_main = lambda payload, target: sent.append((payload, target))  # type: ignore[method-assign]
+        return session, sent
+
+    def test_session_start_matches_the_official_app_packet(self) -> None:
+        session, sent = self._session()
+        sender = ("192.0.2.151", 10001)
+        session.handle_peer_packet(build_punch(session.did), sender)
+        sent.clear()
+
+        session.maybe_send_session_start(now=session.peer_established_at + 0.5)
+
+        self.assertEqual(sent, [(self.OFFICIAL_APP_SESSION_START, sender)])
+        self.assertEqual(session.output_index, 1)
+
+    def test_session_start_waits_for_grace_period_and_retransmits_same_packet(self) -> None:
+        session, sent = self._session()
+        sender = ("192.0.2.151", 10001)
+        session.handle_peer_packet(build_punch(session.did), sender)
+        sent.clear()
+        t0 = session.peer_established_at
+
+        session.maybe_send_session_start(now=t0 + 0.1)
+        self.assertEqual(sent, [])
+        session.maybe_send_session_start(now=t0 + 0.4)
+        session.maybe_send_session_start(now=t0 + 0.9)
+        session.maybe_send_session_start(now=t0 + 1.5)
+
+        self.assertEqual(len(sent), 2)
+        self.assertEqual(sent[0], sent[1])
+        self.assertEqual(session.output_index, 1)
+
+    def test_no_session_start_once_camera_sent_its_own_challenge(self) -> None:
+        session, sent = self._session()
+        session.send_channel0 = Mock()  # type: ignore[method-assign]
+        sender = ("192.0.2.151", 10001)
+        session.handle_peer_packet(build_punch(session.did), sender)
+        session.handle_auth_message(build_auth_message(AUTH_TYPE_REQ, b"\x00" * 16))
+        sent.clear()
+
+        session.maybe_send_session_start(now=session.peer_established_at + 5)
+
+        self.assertEqual(sent, [])
+
+    def test_silent_peer_is_forgotten_so_rendezvous_restarts(self) -> None:
+        session, sent = self._session()
+        sender = ("192.0.2.151", 10019)
+        session.handle_peer_packet(build_punch(session.did), sender)
+        last_rx = session.last_peer_rx
+
+        session.maybe_reset_silent_peer(now=last_rx + 5)
+        self.assertEqual(session.peer_addr, sender)
+        session.maybe_reset_silent_peer(now=last_rx + 11)
+
+        self.assertIsNone(session.peer_addr)
+        self.assertIsNone(session.peer_established_at)
+        self.assertEqual(session.stats["peer_silence_resets"], 1)
+
+
+class DevinfoFallbackTests(unittest.TestCase):
+    def _authenticated_session(self):
+        session = GatewaySession(make_runtime(did="TEST-000001-CAM01"))
+        session.peer_addr = ("192.0.2.151", 10001)
+        session.session_key = b"k" * 16
+        session.send_main = Mock()  # type: ignore[method-assign]
+        session.send_ioctrl = Mock()  # type: ignore[method-assign]
+        session.send_startup_ioctrls()
+        return session
+
+    def test_devinfo_is_requested_when_get_on_off_value_is_ignored(self) -> None:
+        session = self._authenticated_session()
+        armed = session.devinfo_fallback_at
+
+        session.maybe_send_devinfo_fallback(now=armed - 0.5)
+        self.assertFalse(session.devinfo_req_sent)
+        session.maybe_send_devinfo_fallback(now=armed + 0.01)
+
+        self.assertTrue(session.devinfo_req_sent)
+        self.assertEqual(session.stats["devinfo_fallback"], 1)
+        session.send_ioctrl.assert_called_once()
+        self.assertEqual(session.send_ioctrl.call_args.args[0], 5)  # DEVINFO_REQ
+
+    def test_no_fallback_when_camera_answered_normally(self) -> None:
+        session = self._authenticated_session()
+        session.send_devinfo_req()  # what the GET_ON_OFF_VALUE_RESP handler does
+        session.send_ioctrl.reset_mock()
+
+        session.maybe_send_devinfo_fallback(now=session.devinfo_fallback_at + 5)
+
+        session.send_ioctrl.assert_not_called()
+        self.assertEqual(session.stats["devinfo_fallback"], 0)

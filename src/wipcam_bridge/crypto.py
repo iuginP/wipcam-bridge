@@ -12,6 +12,10 @@ AUTH_TYPE_FAILED = 4
 
 STREAM_TYPE_AUTH = 1
 STREAM_TYPE_IOCTRL = 4
+# Some camera firmwares (e.g. Visortech NX4362, DID prefix COPG) stay silent after
+# PUNCH/READY until the client sends an empty stream-type-6 message on channel 0;
+# only then do they issue the AUTH_TYPE_REQ challenge.
+STREAM_TYPE_SESSION_START = 6
 
 
 def security_code_key(security_code: str) -> bytes:
@@ -63,6 +67,14 @@ def parse_auth_message(app_message: bytes) -> AuthMessage:
     data_size = int.from_bytes(app_message[6:8], "little")
     token = app_message[20 : 20 + data_size]
     return AuthMessage(auth_type=auth_type, token=token)
+
+
+def build_session_start_message() -> bytes:
+    payload_size = 16
+    app = bytearray(4 + payload_size)
+    app[0:3] = payload_size.to_bytes(4, "little")[:3]
+    app[3] = STREAM_TYPE_SESSION_START
+    return bytes(app)
 
 
 def build_auth_message(auth_type: int, token: bytes) -> bytes:

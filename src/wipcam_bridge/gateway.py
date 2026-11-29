@@ -23,6 +23,7 @@ from .crypto import (
     STREAM_TYPE_AUTH,
     STREAM_TYPE_IOCTRL,
     build_auth_message,
+    build_session_start_message,
     build_auth_response_token,
     decrypt_ioctrl_message,
     derive_session_key,
@@ -91,6 +92,10 @@ DEVINFO_TO_VIDEO_START_DELAY = 1.65
 STREAM_STALL_SECONDS = 8.0
 STREAM_RESTART_DELAY = 1.0
 SESSION_RESET_AFTER_STREAM_RESTARTS = 3
+DEVINFO_FALLBACK_SECONDS = 1.0
+SESSION_START_GRACE_SECONDS = 0.3
+SESSION_START_RETRY_SECONDS = 1.0
+PEER_SILENCE_TIMEOUT_SECONDS = 10.0
 APP_STREAM_TYPE_VIDEO = 2
 APP_STREAM_TYPE_AUDIO = 3
 APP_STREAM_FRAME_HEADER_SIZE = 16
@@ -176,6 +181,11 @@ class GatewaySession:
         self.peer_ready = False
         self.auth_started = False
         self.session_key: bytes | None = None
+        self.peer_established_at: float | None = None
+        self.last_peer_rx = 0.0
+        self.session_start_packet: bytes | None = None
+        self.last_session_start_tx = 0.0
+        self.devinfo_fallback_at = 0.0
         self.output_index = 0
         self.output_xor_key = 0x1A
         self.last_activity = time.monotonic()
@@ -254,6 +264,9 @@ class GatewaySession:
             "video_height": 0,
             "video_profile_selector": self.selected_video_profile_selector(),
             "lan_rendezvous_tx": 0,
+            "session_start_tx": 0,
+            "peer_silence_resets": 0,
+            "devinfo_fallback": 0,
         }
 
     def _create_publisher(self) -> StreamPublisher | None:
@@ -328,6 +341,11 @@ class GatewaySession:
         self.peer_ready = False
         self.auth_started = False
         self.session_key = None
+        self.peer_established_at = None
+        self.last_peer_rx = 0.0
+        self.session_start_packet = None
+        self.last_session_start_tx = 0.0
+        self.devinfo_fallback_at = 0.0
         self.output_index = 0
         self.output_xor_key = 0x1A
         self.last_stream_keepalive = 0.0
@@ -519,6 +537,61 @@ class GatewaySession:
         self.output_index = (self.output_index + 1) & 0xFFFF
         self.send_main(packet, self.peer_addr)
 
+    def maybe_send_session_start(self, now: float | None = None) -> None:
+        """Ask a silent camera for its auth challenge.
+
+        Cameras that send AUTH_TYPE_REQ on their own answer within the grace
+        period, so they never see this message. Others wait for an empty
+        stream-type-6 message, which the official app sends right after READY.
+        The same DRW packet (same index) is retransmitted until auth starts.
+        """
+        if self.peer_addr is None or self.auth_started or self.session_key is not None:
+            return
+        if self.peer_established_at is None:
+            return
+        if now is None:
+            now = time.monotonic()
+        if now - self.peer_established_at < SESSION_START_GRACE_SECONDS:
+            return
+        if now - self.last_session_start_tx < SESSION_START_RETRY_SECONDS:
+            return
+        if self.session_start_packet is None:
+            self.session_start_packet = build_drw_data(
+                CHANNEL_IOCTRL, self.output_index, build_session_start_message()
+            )
+            self.output_index = (self.output_index + 1) & 0xFFFF
+            self.logger.info(
+                "camera sent no auth challenge; requesting it with session start to %s:%s",
+                self.peer_addr[0],
+                self.peer_addr[1],
+            )
+        self.last_session_start_tx = now
+        self.send_main(self.session_start_packet, self.peer_addr)
+        self.stats["session_start_tx"] += 1
+
+    def maybe_reset_silent_peer(self, now: float | None = None) -> None:
+        """Forget a peer that stopped answering (e.g. a camera that went to sleep).
+
+        Without this the session keeps sending ALIVE to a dead port forever and
+        never punches again when the camera wakes up on new ports.
+        """
+        if self.peer_addr is None or self.last_peer_rx == 0.0:
+            return
+        if now is None:
+            now = time.monotonic()
+        silent_for = now - self.last_peer_rx
+        if silent_for < PEER_SILENCE_TIMEOUT_SECONDS:
+            return
+        self.logger.warning(
+            "peer %s:%s silent for %.0fs; restarting rendezvous",
+            self.peer_addr[0],
+            self.peer_addr[1],
+            silent_for,
+        )
+        self.stats["peer_silence_resets"] += 1
+        self.flush_video_acks()
+        self.reset_peer_session()
+
     def queue_video_ack(self, index: int, target: tuple[str, int]) -> None:
         if self.video_ack_target is not None and self.video_ack_target != target:
             self.flush_video_acks()
@@ -606,6 +679,25 @@ class GatewaySession:
         now = time.monotonic()
         self.last_stream_keepalive = now
         self.last_video_restart = now
+        self.devinfo_fallback_at = now + DEVINFO_FALLBACK_SECONDS
+
+    def maybe_send_devinfo_fallback(self, now: float | None = None) -> None:
+        """Request device info from cameras that never answer GET_ON_OFF_VALUE.
+
+        The official app for some firmwares (e.g. Visortech NX4362) never sends
+        GET_ON_OFF_VALUE_REQ and those cameras do not answer it, which used to
+        leave the session stuck in AUTHENTICATED without ever starting video.
+        """
+        if self.session_key is None or self.devinfo_req_sent or not self.devinfo_fallback_at:
+            return
+        if now is None:
+            now = time.monotonic()
+        if now < self.devinfo_fallback_at:
+            return
+        self.devinfo_fallback_at = 0.0
+        self.stats["devinfo_fallback"] += 1
+        self.logger.info("camera did not answer GET_ON_OFF_VALUE; requesting device info directly")
+        self.send_devinfo_req()
 
     def send_devinfo_req(self) -> None:
         if self.devinfo_req_sent:
@@ -1147,6 +1239,7 @@ class GatewaySession:
     def handle_peer_packet(self, datagram: bytes, sender: tuple[str, int]) -> None:
         packet = parse_pppp_packet(datagram)
         self.last_activity = time.monotonic()
+        self.last_peer_rx = self.last_activity
         self.stats["pppp_rx"] += 1
         if self.auth_started and self.peer_addr is not None and sender != self.peer_addr:
             if packet.message_type in (MSG_PUNCH, MSG_READY):
@@ -1162,12 +1255,16 @@ class GatewaySession:
                 )
         if packet.message_type == MSG_PUNCH:
             self.peer_addr = sender
+            if self.peer_established_at is None:
+                self.peer_established_at = time.monotonic()
             self.send_main(build_punch(self.did), sender)
             self.logger.info("peer punch from %s:%s", sender[0], sender[1])
             return
         if packet.message_type == MSG_READY:
             self.peer_addr = sender
             self.peer_ready = True
+            if self.peer_established_at is None:
+                self.peer_established_at = time.monotonic()
             self.logger.info("peer ready from %s:%s", sender[0], sender[1])
             return
         if packet.message_type == MSG_ALIVE:
@@ -1249,6 +1346,9 @@ class GatewaySession:
                         self.handle_peer_packet(datagram, sender)
                 self.maybe_flush_video_acks()
                 self.maybe_expire_media_gaps()
+                self.maybe_reset_silent_peer()
+                self.maybe_send_session_start()
+                self.maybe_send_devinfo_fallback()
                 if self.peer_addr is not None and time.monotonic() - self.last_activity > 1.0:
                     self.send_main(build_alive(), self.peer_addr)
                     self.last_activity = time.monotonic()
