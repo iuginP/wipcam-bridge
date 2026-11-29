@@ -140,6 +140,7 @@ class ControlSession(GatewaySession):
 
                 self.maybe_send_direct_punch()
                 self.maybe_send_session_start()
+                self.maybe_send_devinfo_fallback()
                 self.maybe_send_pending_video_start()
                 self.maybe_complete_first_time_setup()
                 sockets = [sock for sock in (self.main_socket, self.rendezvous_socket) if sock is not None]

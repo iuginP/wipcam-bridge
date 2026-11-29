@@ -92,6 +92,7 @@ DEVINFO_TO_VIDEO_START_DELAY = 1.65
 STREAM_STALL_SECONDS = 8.0
 STREAM_RESTART_DELAY = 1.0
 SESSION_RESET_AFTER_STREAM_RESTARTS = 3
+DEVINFO_FALLBACK_SECONDS = 1.0
 SESSION_START_GRACE_SECONDS = 0.3
 SESSION_START_RETRY_SECONDS = 1.0
 PEER_SILENCE_TIMEOUT_SECONDS = 10.0
@@ -184,6 +185,7 @@ class GatewaySession:
         self.last_peer_rx = 0.0
         self.session_start_packet: bytes | None = None
         self.last_session_start_tx = 0.0
+        self.devinfo_fallback_at = 0.0
         self.output_index = 0
         self.output_xor_key = 0x1A
         self.last_activity = time.monotonic()
@@ -264,6 +266,7 @@ class GatewaySession:
             "lan_rendezvous_tx": 0,
             "session_start_tx": 0,
             "peer_silence_resets": 0,
+            "devinfo_fallback": 0,
         }
 
     def _create_publisher(self) -> StreamPublisher | None:
@@ -342,6 +345,7 @@ class GatewaySession:
         self.last_peer_rx = 0.0
         self.session_start_packet = None
         self.last_session_start_tx = 0.0
+        self.devinfo_fallback_at = 0.0
         self.output_index = 0
         self.output_xor_key = 0x1A
         self.last_stream_keepalive = 0.0
@@ -675,6 +679,25 @@ class GatewaySession:
         now = time.monotonic()
         self.last_stream_keepalive = now
         self.last_video_restart = now
+        self.devinfo_fallback_at = now + DEVINFO_FALLBACK_SECONDS
+
+    def maybe_send_devinfo_fallback(self, now: float | None = None) -> None:
+        """Request device info from cameras that never answer GET_ON_OFF_VALUE.
+
+        The official app for some firmwares (e.g. Visortech NX4362) never sends
+        GET_ON_OFF_VALUE_REQ and those cameras do not answer it, which used to
+        leave the session stuck in AUTHENTICATED without ever starting video.
+        """
+        if self.session_key is None or self.devinfo_req_sent or not self.devinfo_fallback_at:
+            return
+        if now is None:
+            now = time.monotonic()
+        if now < self.devinfo_fallback_at:
+            return
+        self.devinfo_fallback_at = 0.0
+        self.stats["devinfo_fallback"] += 1
+        self.logger.info("camera did not answer GET_ON_OFF_VALUE; requesting device info directly")
+        self.send_devinfo_req()
 
     def send_devinfo_req(self) -> None:
         if self.devinfo_req_sent:
@@ -1325,6 +1348,7 @@ class GatewaySession:
                 self.maybe_expire_media_gaps()
                 self.maybe_reset_silent_peer()
                 self.maybe_send_session_start()
+                self.maybe_send_devinfo_fallback()
                 if self.peer_addr is not None and time.monotonic() - self.last_activity > 1.0:
                     self.send_main(build_alive(), self.peer_addr)
                     self.last_activity = time.monotonic()

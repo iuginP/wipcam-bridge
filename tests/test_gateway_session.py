@@ -1048,3 +1048,37 @@ class SessionStartTests(unittest.TestCase):
         self.assertIsNone(session.peer_addr)
         self.assertIsNone(session.peer_established_at)
         self.assertEqual(session.stats["peer_silence_resets"], 1)
+
+
+class DevinfoFallbackTests(unittest.TestCase):
+    def _authenticated_session(self):
+        session = GatewaySession(make_runtime(did="TEST-000001-CAM01"))
+        session.peer_addr = ("192.0.2.151", 10001)
+        session.session_key = b"k" * 16
+        session.send_main = Mock()  # type: ignore[method-assign]
+        session.send_ioctrl = Mock()  # type: ignore[method-assign]
+        session.send_startup_ioctrls()
+        return session
+
+    def test_devinfo_is_requested_when_get_on_off_value_is_ignored(self) -> None:
+        session = self._authenticated_session()
+        armed = session.devinfo_fallback_at
+
+        session.maybe_send_devinfo_fallback(now=armed - 0.5)
+        self.assertFalse(session.devinfo_req_sent)
+        session.maybe_send_devinfo_fallback(now=armed + 0.01)
+
+        self.assertTrue(session.devinfo_req_sent)
+        self.assertEqual(session.stats["devinfo_fallback"], 1)
+        session.send_ioctrl.assert_called_once()
+        self.assertEqual(session.send_ioctrl.call_args.args[0], 5)  # DEVINFO_REQ
+
+    def test_no_fallback_when_camera_answered_normally(self) -> None:
+        session = self._authenticated_session()
+        session.send_devinfo_req()  # what the GET_ON_OFF_VALUE_RESP handler does
+        session.send_ioctrl.reset_mock()
+
+        session.maybe_send_devinfo_fallback(now=session.devinfo_fallback_at + 5)
+
+        session.send_ioctrl.assert_not_called()
+        self.assertEqual(session.stats["devinfo_fallback"], 0)
