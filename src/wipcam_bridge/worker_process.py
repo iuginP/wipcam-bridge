@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import multiprocessing
 import queue
 import time
@@ -24,8 +25,14 @@ def gateway_worker_main(
     commands: Any,
     events: Any,
 ) -> None:
+    worker_logger = logging.getLogger("wipcam_bridge.worker")
+
     def emit_status(status: GatewayStatusEvent) -> None:
         if status.kind == GatewayEventKind.LOG:
+            level = logging.getLevelName((status.level or "INFO").upper())
+            if not isinstance(level, int):
+                level = logging.INFO
+            worker_logger.log(level, "camera=%s %s", config.camera_id, status.detail)
             return
         events.put(
             WorkerEvent(
